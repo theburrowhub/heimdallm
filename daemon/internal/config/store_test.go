@@ -252,6 +252,30 @@ func TestApplyStore_RepoLists_StoreBareOrgIgnored(t *testing.T) {
 	}
 }
 
+// The org exclusion the operator set in TOML must survive the merge, whether
+// or not the store snapshot also carries it.
+func TestApplyStore_RepoLists_TOMLBareOrgKept(t *testing.T) {
+	for name, storeRow := range map[string]string{
+		"store without org": `["store/a"]`,
+		"store with org":    `["acme","store/a"]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &Config{}
+			cfg.applyDefaults()
+			cfg.GitHub.NonMonitored = []string{"acme"}
+
+			if err := cfg.ApplyStore(map[string]string{"non_monitored": storeRow}); err != nil {
+				t.Fatalf("ApplyStore: %v", err)
+			}
+
+			want := []string{"acme", "store/a"}
+			if fmt.Sprintf("%v", cfg.GitHub.NonMonitored) != fmt.Sprintf("%v", want) {
+				t.Errorf("NonMonitored = %v, want %v", cfg.GitHub.NonMonitored, want)
+			}
+		})
+	}
+}
+
 func TestApplyStore_RepoLists_TOMLRepositoriesWinStoreNonMonitored(t *testing.T) {
 	cfg := &Config{}
 	cfg.applyDefaults()
