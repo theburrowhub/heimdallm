@@ -228,6 +228,54 @@ func TestApplyStore_MergesStoreOnlyNonMonitored(t *testing.T) {
 	}
 }
 
+// A bare org entry only ever comes from the operator's TOML; the store row is
+// a snapshot of the whole effective list, so it can carry an org the operator
+// has since re-enabled. Unlike a repo, an org can never be shadowed by
+// github.repositories, so importing it from the store would make
+// "Enable monitoring for this org" impossible to undo.
+func TestApplyStore_RepoLists_StoreBareOrgIgnored(t *testing.T) {
+	cfg := &Config{}
+	cfg.applyDefaults()
+	cfg.GitHub.NonMonitored = []string{"toml/skip"}
+
+	rows := map[string]string{
+		"non_monitored": `["acme","store/a"]`,
+	}
+
+	if err := cfg.ApplyStore(rows); err != nil {
+		t.Fatalf("ApplyStore: %v", err)
+	}
+
+	want := []string{"toml/skip", "store/a"}
+	if fmt.Sprintf("%v", cfg.GitHub.NonMonitored) != fmt.Sprintf("%v", want) {
+		t.Errorf("NonMonitored = %v, want %v", cfg.GitHub.NonMonitored, want)
+	}
+}
+
+// The org exclusion the operator set in TOML must survive the merge, whether
+// or not the store snapshot also carries it.
+func TestApplyStore_RepoLists_TOMLBareOrgKept(t *testing.T) {
+	for name, storeRow := range map[string]string{
+		"store without org": `["store/a"]`,
+		"store with org":    `["acme","store/a"]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &Config{}
+			cfg.applyDefaults()
+			cfg.GitHub.NonMonitored = []string{"acme"}
+
+			if err := cfg.ApplyStore(map[string]string{"non_monitored": storeRow}); err != nil {
+				t.Fatalf("ApplyStore: %v", err)
+			}
+
+			want := []string{"acme", "store/a"}
+			if fmt.Sprintf("%v", cfg.GitHub.NonMonitored) != fmt.Sprintf("%v", want) {
+				t.Errorf("NonMonitored = %v, want %v", cfg.GitHub.NonMonitored, want)
+			}
+		})
+	}
+}
+
 func TestApplyStore_RepoLists_TOMLRepositoriesWinStoreNonMonitored(t *testing.T) {
 	cfg := &Config{}
 	cfg.applyDefaults()

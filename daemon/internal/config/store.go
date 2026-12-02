@@ -373,6 +373,12 @@ func mergeStoreRepoLists(c *Config, storeRepos, storeNonMonitored []string) {
 	// repositories still win because repoSet is checked before appending.
 	storeNonMonitoredSet := make(map[string]struct{}, len(storeNonMonitored))
 	for _, repo := range storeNonMonitored {
+		// A bare org entry is TOML-authoritative: the store row is a snapshot
+		// that may still carry an org the operator re-enabled, and nothing in
+		// repositories can ever shadow it.
+		if !strings.Contains(repo, "/") {
+			continue
+		}
 		storeNonMonitoredSet[repo] = struct{}{}
 		if _, monitored := repoSet[repo]; monitored {
 			continue

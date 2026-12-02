@@ -4,8 +4,8 @@
   "diff_percent": 90,
   "modules": {
     "daemon": {
-      "covered": 16683,
-      "total": 19006
+      "covered": 16685,
+      "total": 19008
     },
     "cli": {
       "covered": 3267,
