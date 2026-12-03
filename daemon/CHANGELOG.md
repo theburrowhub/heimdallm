@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.8](https://github.com/theburrowhub/heimdallm/compare/daemon/v0.10.7...daemon/v0.10.8) (2026-12-02)
+
+
+### Bug Fixes
+
+* **daemon:** let "Enable monitoring for this org" stick ([#930](https://github.com/theburrowhub/heimdallm/issues/930)) ([a0a7733](https://github.com/theburrowhub/heimdallm/commit/a0a77331d136d4470c7d0149837ffd4ed7559d98))
+
 ## [0.10.7](https://github.com/theburrowhub/heimdallm/compare/daemon/v0.10.6...daemon/v0.10.7) (2026-11-19)
 
 
