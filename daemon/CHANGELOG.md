@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.9](https://github.com/theburrowhub/heimdallm/compare/daemon/v0.10.8...daemon/v0.10.9) (2026-12-08)
+
+
+### Bug Fixes
+
+* **executor:** parse the review, not the first JSON object in the prose ([#932](https://github.com/theburrowhub/heimdallm/issues/932)) ([3eb6a62](https://github.com/theburrowhub/heimdallm/commit/3eb6a6285aa2530d4b9a90986340a5cc299df20b))
+
 ## [0.10.8](https://github.com/theburrowhub/heimdallm/compare/daemon/v0.10.7...daemon/v0.10.8) (2026-12-02)
 
 
