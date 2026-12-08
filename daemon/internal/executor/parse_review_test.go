@@ -107,6 +107,12 @@ func TestParseReview_FindsTheReviewAfterProseThatQuotesJSON(t *testing.T) {
 			`{"summary":"Refactor is consistent.","issues":[],"severity":"low"}`,
 		"object in prose": "It reads `{\"path\": \"secret/data/x\"}` from Vault.\n" +
 			`{"summary":"One problem","issues":[{"file":"a.yml","line":3,"description":"d","severity":"medium"}],"severity":"medium"}`,
+		// The leading fence must not cut the answer at the snippet's closing
+		// fence, leaving only the snippet to scan.
+		"fenced snippet before the review": "```yaml\nvault_read_data: {}\n```\nReview:\n" +
+			`{"summary":"ok","issues":[],"severity":"low"}`,
+		"fenced draft then fenced review": "```json\n{\"summary\":\"draft\"}\n```\n```json\n" +
+			`{"summary":"ok","issues":[],"severity":"low"}` + "\n```",
 		"prose after the review too": `Note {} here. {"summary":"ok","issues":[],"severity":"low"} and {"x":1} at the end.`,
 	}
 	for name, answer := range cases {
@@ -115,8 +121,8 @@ func TestParseReview_FindsTheReviewAfterProseThatQuotesJSON(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParseReview(%q): %v", answer, err)
 			}
-			if strings.TrimSpace(result.Summary) == "" {
-				t.Errorf("summary is empty, want the review's")
+			if result.Summary == "" || result.Summary == "draft" {
+				t.Errorf("summary = %q, want the final review's", result.Summary)
 			}
 		})
 	}

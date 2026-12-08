@@ -2376,7 +2376,11 @@ func escapeControlCharsInStrings(s string) string {
 // empty list is a clean review, and a clean review may omit "issues". An
 // "issues": null counts as absent. A missing severity defaults to "low".
 func ParseReview(data []byte) (*ReviewResult, error) {
-	objs := topLevelJSONObjects(stripCodeFence(strings.TrimSpace(string(data))))
+	// The scan runs on the whole answer, not on what stripCodeFence keeps: an
+	// answer that opens with a fenced snippet and puts the review after it
+	// would otherwise be cut at the snippet's closing fence. Fence lines hold
+	// no braces, so a fenced review is found all the same.
+	objs := topLevelJSONObjects(string(data))
 	for i := len(objs) - 1; i >= 0; i-- {
 		var result ReviewResult
 		if err := json.Unmarshal([]byte(objs[i]), &result); err != nil || !isReview(&result) {
@@ -2388,19 +2392,15 @@ func ParseReview(data []byte) (*ReviewResult, error) {
 		return &result, nil
 	}
 
-	// No top-level object reads as a review: fall back to what StripToJSON
-	// extracts, as before, so its outer-slice salvage still applies and the
-	// error and the log carry the usual context.
+	// No top-level object reads as a review. Report on what StripToJSON
+	// extracts, as before, so the error and the log carry the usual context:
+	// a parse error when the answer holds no valid object, ErrNotAReview when
+	// it does. Its outer-slice salvage cannot find a review the scan missed: a
+	// valid object from the first '{' to the last '}' is a top-level object.
 	clean := StripToJSON(data)
 	var result ReviewResult
 	if err := json.Unmarshal(clean, &result); err != nil {
 		return nil, fmt.Errorf("executor: parse JSON result: %w (raw: %.200s)", err, clean)
-	}
-	if isReview(&result) {
-		if result.Severity == "" {
-			result.Severity = "low"
-		}
-		return &result, nil
 	}
 	// The answer stays out of the error: failure classification matches
 	// quota phrases such as "429" in the error text, and model output can
