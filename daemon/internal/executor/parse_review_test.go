@@ -30,6 +30,8 @@ func TestParseReview_RejectsAnswersThatAreNotAReview(t *testing.T) {
 		// first complete nested object: the finding, not the review.
 		"truncated answer": `{"summary":"Two problems","issues":[{"file":"a.go","line":1,"description":"d","severity":"low"},{"file":"b.go"`,
 		"error with a 429": `{"error":{"code":429,"message":"quota exceeded"}}`,
+		// Several objects, none of them a review.
+		"only non-review objects": `Cleared to {} and then {"error":"rate limited"}.`,
 	}
 	for name, answer := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -92,6 +94,45 @@ func TestParseReview_AcceptsReviews(t *testing.T) {
 				t.Errorf("severity = %q, want %q", result.Severity, tc.wantSev)
 			}
 		})
+	}
+}
+
+// Agents write prose before the JSON, and the prose can quote JSON of its own.
+// A review of a diff that sets `vault_read_data: {}` quoted it, the leftmost
+// valid object was that `{}`, and the answer was refused as not a review on
+// every retry while the real review sat at the end of it.
+func TestParseReview_FindsTheReviewAfterProseThatQuotesJSON(t *testing.T) {
+	cases := map[string]string{
+		"empty object in prose": "The set_fact clears `vault_read_data: {}` in the same task, which is safe.\n\n" +
+			`{"summary":"Refactor is consistent.","issues":[],"severity":"low"}`,
+		"object in prose": "It reads `{\"path\": \"secret/data/x\"}` from Vault.\n" +
+			`{"summary":"One problem","issues":[{"file":"a.yml","line":3,"description":"d","severity":"medium"}],"severity":"medium"}`,
+		"prose after the review too": `Note {} here. {"summary":"ok","issues":[],"severity":"low"} and {"x":1} at the end.`,
+	}
+	for name, answer := range cases {
+		t.Run(name, func(t *testing.T) {
+			result, err := executor.ParseReview([]byte(answer))
+			if err != nil {
+				t.Fatalf("ParseReview(%q): %v", answer, err)
+			}
+			if strings.TrimSpace(result.Summary) == "" {
+				t.Errorf("summary is empty, want the review's")
+			}
+		})
+	}
+}
+
+// When the answer holds more than one review (a draft, then the final one),
+// the last is the agent's answer.
+func TestParseReview_TakesTheLastReview(t *testing.T) {
+	answer := `Draft: {"summary":"draft","issues":[],"severity":"low"}` + "\nFinal:\n" +
+		`{"summary":"final","issues":[{"file":"a.go","line":1,"description":"d","severity":"high"}],"severity":"high"}`
+	result, err := executor.ParseReview([]byte(answer))
+	if err != nil {
+		t.Fatalf("ParseReview: %v", err)
+	}
+	if result.Summary != "final" || result.Severity != "high" || len(result.Issues) != 1 {
+		t.Errorf("got %+v, want the final review", result)
 	}
 }
 

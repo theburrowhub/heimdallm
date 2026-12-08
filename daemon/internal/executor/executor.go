@@ -2182,29 +2182,7 @@ func enrichEnvWithLoginPath() []string {
 // caller's json.Unmarshal still surfaces a descriptive error with the most
 // relevant context rather than an empty string.
 func StripToJSON(data []byte) []byte {
-	s := strings.TrimSpace(string(data))
-
-	// Peel a leading code fence if present. Look for an explicit closing
-	// fence rather than assuming the last line is the fence — if the LLM
-	// appends trailing prose after the fence, the naive approach would keep
-	// that prose inside the JSON slice.
-	if strings.HasPrefix(s, "```") {
-		lines := strings.Split(s, "\n")
-		closeIdx := -1
-		for i := 1; i < len(lines); i++ {
-			if strings.HasPrefix(lines[i], "```") {
-				closeIdx = i
-				break
-			}
-		}
-		switch {
-		case closeIdx > 0:
-			s = strings.Join(lines[1:closeIdx], "\n")
-		case len(lines) > 1:
-			// No closing fence at all — strip just the opening line.
-			s = strings.Join(lines[1:], "\n")
-		}
-	}
+	s := stripCodeFence(strings.TrimSpace(string(data)))
 
 	if obj, ok := firstJSONObject(s); ok {
 		return []byte(obj)
@@ -2218,32 +2196,82 @@ func StripToJSON(data []byte) []byte {
 	return []byte(s)
 }
 
+// stripCodeFence peels a leading code fence if present. It looks for an
+// explicit closing fence rather than assuming the last line is the fence — if
+// the LLM appends trailing prose after the fence, the naive approach would keep
+// that prose inside the JSON slice.
+func stripCodeFence(s string) string {
+	if !strings.HasPrefix(s, "```") {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	closeIdx := -1
+	for i := 1; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "```") {
+			closeIdx = i
+			break
+		}
+	}
+	switch {
+	case closeIdx > 0:
+		return strings.Join(lines[1:closeIdx], "\n")
+	case len(lines) > 1:
+		// No closing fence at all — strip just the opening line.
+		return strings.Join(lines[1:], "\n")
+	}
+	return s
+}
+
 // firstJSONObject returns the leftmost substring of s that is a complete,
 // valid JSON object.
 func firstJSONObject(s string) (string, bool) {
 	for i := 0; i < len(s); i++ {
-		if s[i] != '{' || !opensObject(s, i) {
-			continue
-		}
-		end, ok := matchObjectEnd(s, i)
-		if !ok {
-			continue
-		}
-		candidate := s[i : end+1]
-		if json.Valid([]byte(candidate)) {
-			return candidate, true
-		}
-		// Some agents (Copilot) write literal newlines or tabs inside string
-		// values. Escaping them is lossless; doing it per candidate keeps a
-		// valid nested object (one issue) from being taken for the whole
-		// review, and starts quote tracking at the object, not at any prose
-		// before it.
-		if repaired := escapeControlCharsInStrings(candidate); repaired != candidate && json.Valid([]byte(repaired)) {
-			slog.Debug("executor: repaired raw control characters in agent JSON")
-			return repaired, true
+		if obj, _, ok := jsonObjectAt(s, i); ok {
+			return obj, true
 		}
 	}
 	return "", false
+}
+
+// topLevelJSONObjects returns every complete, valid JSON object in s that is
+// not nested inside another one, left to right. After an object is found the
+// scan resumes past its end, so the findings inside a review are not returned
+// on their own.
+func topLevelJSONObjects(s string) []string {
+	var objs []string
+	for i := 0; i < len(s); i++ {
+		if obj, end, ok := jsonObjectAt(s, i); ok {
+			objs = append(objs, obj)
+			i = end
+		}
+	}
+	return objs
+}
+
+// jsonObjectAt reports whether a complete, valid JSON object starts at i, and
+// returns it with the index of its closing brace.
+func jsonObjectAt(s string, i int) (string, int, bool) {
+	if s[i] != '{' || !opensObject(s, i) {
+		return "", 0, false
+	}
+	end, ok := matchObjectEnd(s, i)
+	if !ok {
+		return "", 0, false
+	}
+	candidate := s[i : end+1]
+	if json.Valid([]byte(candidate)) {
+		return candidate, end, true
+	}
+	// Some agents (Copilot) write literal newlines or tabs inside string
+	// values. Escaping them is lossless; doing it per candidate keeps a
+	// valid nested object (one issue) from being taken for the whole
+	// review, and starts quote tracking at the object, not at any prose
+	// before it.
+	if repaired := escapeControlCharsInStrings(candidate); repaired != candidate && json.Valid([]byte(repaired)) {
+		slog.Debug("executor: repaired raw control characters in agent JSON")
+		return repaired, end, true
+	}
+	return "", 0, false
 }
 
 // opensObject reports whether the '{' at i can begin a JSON object: the next
@@ -2338,28 +2366,54 @@ func escapeControlCharsInStrings(s string) string {
 // the first finding StripToJSON salvages from a truncated answer) would
 // otherwise read as a clean review and be approved.
 //
+// Agents often write prose before the JSON, and that prose can quote JSON of
+// its own — a diff that sets `vars: {}` gets cited as such. So the review is
+// the last top-level object in the answer that reads as one, not merely the
+// first valid object: the leftmost `{}` would otherwise be refused as not a
+// review on every retry, however good the review after it.
+//
 // Either field is enough: a custom prompt may ask only for "issues", so an
 // empty list is a clean review, and a clean review may omit "issues". An
 // "issues": null counts as absent. A missing severity defaults to "low".
 func ParseReview(data []byte) (*ReviewResult, error) {
+	objs := topLevelJSONObjects(stripCodeFence(strings.TrimSpace(string(data))))
+	for i := len(objs) - 1; i >= 0; i-- {
+		var result ReviewResult
+		if err := json.Unmarshal([]byte(objs[i]), &result); err != nil || !isReview(&result) {
+			continue
+		}
+		if result.Severity == "" {
+			result.Severity = "low"
+		}
+		return &result, nil
+	}
+
+	// No top-level object reads as a review: fall back to what StripToJSON
+	// extracts, as before, so its outer-slice salvage still applies and the
+	// error and the log carry the usual context.
 	clean := StripToJSON(data)
 	var result ReviewResult
 	if err := json.Unmarshal(clean, &result); err != nil {
 		return nil, fmt.Errorf("executor: parse JSON result: %w (raw: %.200s)", err, clean)
 	}
-	// Issues is nil only when the key is absent or null; "issues": [] is a
-	// clean answer to a prompt that asks for findings only.
-	if strings.TrimSpace(result.Summary) == "" && result.Issues == nil {
-		// The answer stays out of the error: failure classification matches
-		// quota phrases such as "429" in the error text, and model output can
-		// contain them anywhere.
-		slog.Warn("executor: agent answer is not a review", "answer", fmt.Sprintf("%.200s", clean))
-		return nil, ErrNotAReview
+	if isReview(&result) {
+		if result.Severity == "" {
+			result.Severity = "low"
+		}
+		return &result, nil
 	}
-	if result.Severity == "" {
-		result.Severity = "low"
-	}
-	return &result, nil
+	// The answer stays out of the error: failure classification matches
+	// quota phrases such as "429" in the error text, and model output can
+	// contain them anywhere.
+	slog.Warn("executor: agent answer is not a review", "answer", fmt.Sprintf("%.200s", clean))
+	return nil, ErrNotAReview
+}
+
+// isReview reports whether a decoded answer carries a summary or an issues
+// list. Issues is nil only when the key is absent or null; "issues": [] is a
+// clean answer to a prompt that asks for findings only.
+func isReview(r *ReviewResult) bool {
+	return strings.TrimSpace(r.Summary) != "" || r.Issues != nil
 }
 
 // CommandEnv is the environment Heimdallm gives an agent subprocess: the
